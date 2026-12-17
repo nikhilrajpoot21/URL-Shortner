@@ -10,7 +10,7 @@ export const signUp = async (req:Request, res:Response)=>{
     }
 
     const salt_Rounds = 12;
-    const hashedPassword = bcrypt.hash(password_hash,salt_Rounds);
+    const hashedPassword = await bcrypt.hash(password_hash,salt_Rounds);
     
     const user = await pool.query(`SELECT * FROM users WHERE email = $1`,[email]);
 
