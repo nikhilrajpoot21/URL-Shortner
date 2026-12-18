@@ -3,7 +3,7 @@ import { signIn,signUp } from '../controllers/authControllers.js';
 
 const router = express.Router();
 
-router.get('/signIn', signIn);
+router.post('/signIn', signIn);
 
 router.post('/signUp', signUp);
 
