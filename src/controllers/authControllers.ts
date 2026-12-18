@@ -1,20 +1,27 @@
+import 'dotenv/config';
 import pool from "../db.js";
 import bcrypt from "bcryptjs";
+import jwt from 'jsonwebtoken';
 import { Request,Response } from "express";
 
-export const signUp = async (req:Request, res:Response)=>{
-    const {email,password_hash} = req.body;
+const jwtSecret = process.env.JWT_ACCESS_SECRET;
+if (!jwtSecret) {
+  throw new Error('JWT_ACCESS_SECRET is not configured');
+}
 
-    if(!email || !password_hash){
+export const signUp = async (req:Request, res:Response)=>{
+    const {email,password} = req.body;
+
+    if(!email || !password){
        return res.status(400).json({message : 'Incomplete Credentials!'});
     }
 
     const salt_Rounds = 12;
-    const hashedPassword = await bcrypt.hash(password_hash,salt_Rounds);
+    const hashedPassword = await bcrypt.hash(password,salt_Rounds);
     
-    const user = await pool.query(`SELECT * FROM users WHERE email = $1`,[email]);
+    const isUser = await pool.query(`SELECT * FROM users WHERE email = $1`,[email]);
 
-    if(user.rows[0]){
+    if(isUser.rows[0]){
         return res.status(409).json({
             message:"Already an Member!"
         })
@@ -29,10 +36,47 @@ export const signUp = async (req:Request, res:Response)=>{
 };
 
 export const signIn = async(req:Request, res:Response)=>{
-    const {email,password_hash} = req.body;
+    const {email,password} = req.body;
 
-    if(!email || !password_hash){
+    if(!email || !password){
        return res.status(400).json({message : 'Incomplete Credentials!'});
+    }
+    
+    const result = await pool.query(`SELECT email, password_hash FROM users WHERE email = $1`, [email]);
+
+    const user = result.rows[0];
+
+    if(!user){
+        return res.status(401).json({
+            message: "Email not registered!",
+        })
+    }else{
+        
+        const isValid = await bcrypt.compare(password,user.password_hash)
+        if(isValid){
+
+            const accessToken = jwt.sign(
+            { },
+            jwtSecret,
+            {
+            algorithm: 'HS256',
+            issuer: 'auth-service',
+            audience: 'api-gateway',
+            expiresIn: '15m', // automatically sets exp and iat
+            }
+            );
+            
+            return res.json({
+                tokenType: 'Bearer',
+                expiresIn: 900,
+                accessToken,
+            });
+
+        }else{
+            return res.status(401).json({
+                message : "Incorrect Password",
+            });
+        }
     }
 };
 
