@@ -8,6 +8,8 @@ const jwtSecret = process.env.JWT_ACCESS_SECRET;
 if (!jwtSecret) {
   throw new Error('JWT_ACCESS_SECRET is not configured');
 }
+const BCRYPT_COSTs = 12;
+
 
 export const signUp = async (req:Request, res:Response)=>{
     const {email,password} = req.body;
@@ -15,9 +17,8 @@ export const signUp = async (req:Request, res:Response)=>{
     if(!email || !password){
        return res.status(400).json({message : 'Incomplete Credentials!'});
     }
-
-    const salt_Rounds = 12;
-    const hashedPassword = await bcrypt.hash(password,salt_Rounds);
+    
+    const hashedPassword = await bcrypt.hash(password,BCRYPT_COSTs);
     
     const isUser = await pool.query(`SELECT * FROM users WHERE email = $1`,[email]);
 
@@ -35,6 +36,7 @@ export const signUp = async (req:Request, res:Response)=>{
 };
 };
 
+const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', BCRYPT_COSTs);
 export const signIn = async(req:Request, res:Response)=>{
     const {email,password} = req.body;
 
@@ -42,21 +44,21 @@ export const signIn = async(req:Request, res:Response)=>{
        return res.status(400).json({message : 'Incomplete Credentials!'});
     }
     
-    const result = await pool.query(`SELECT email, password_hash FROM users WHERE email = $1`, [email]);
+    const result = await pool.query(`SELECT id,email, password_hash FROM users WHERE email = $1`, [email]);
 
     const user = result.rows[0];
 
-    if(!user){
-        return res.status(401).json({
-            message: "Email not registered!",
-        })
-    }else{
-        
-        const isValid = await bcrypt.compare(password,user.password_hash)
-        if(isValid){
+    const hashToCheck = user ? user.password_hash : DUMMY_HASH;
+    const isValid = await bcrypt.compare(password,hashToCheck)
 
+    if(!user || !isValid){
+        return res.status(401).json({
+            message: "Invalid Email or Password",
+        });
+    }
+    
             const accessToken = jwt.sign(
-            { },
+            {userId: user.id},
             jwtSecret,
             {
             algorithm: 'HS256',
@@ -71,13 +73,6 @@ export const signIn = async(req:Request, res:Response)=>{
                 expiresIn: 900,
                 accessToken,
             });
-
-        }else{
-            return res.status(401).json({
-                message : "Incorrect Password",
-            });
-        }
-    }
 };
 
 
