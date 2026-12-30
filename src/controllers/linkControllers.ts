@@ -1,47 +1,67 @@
-import 'dotenv/config';
-import pool from "../db.js";
 import { Request, Response } from 'express';
+import pool from '../db.js';
 import { generateShortCode } from '../services/base62Generate.js';
 
-export const createLinks = async(req:Request, res:Response)=>{
-    // Goal: Server accept the Long URl in form of longUrl, now Server Generate the an Unique Base62 code(A-Za-z0-9) for the corresponding longUrl and save it in Database with the longUrl.
-    
-    const {longUrl} = req.body;
+const MAX_URL_LENGTH = 2048; // matches the CHECK constraint on links.long_url
+const CODE_LENGTH = 7;       // matches the CHECK constraint on links.code
+const MAX_RETRIES = 5;
 
-    if(!req.user?.userId){
-        return res.status(401).json({message:"User Not Authorized!"});
+function isValidUrl(value: string): boolean {
+    try {
+        const parsed = new URL(value);
+        // Parsing only proves the text is well formed, so also check the scheme.
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+export const createLinks = async (req: Request, res: Response) => {
+    const userId = req.user?.userId;
+    if (!userId) {
+        return res.status(401).json({ message: 'User Not Authorized!' });
     }
 
-    if(!longUrl){
-        return res.status(400).json({
-            message : "Enter your URL!",
-        });
+    const { longUrl } = req.body;
+
+    if (typeof longUrl !== 'string' || longUrl.trim() === '') {
+        return res.status(400).json({ message: 'Enter your URL!' });
     }
 
-    const maxRetries = 5;
+    const url = longUrl.trim();
 
-    for(let attempt = 0; attempt < maxRetries; attempt++){
-        const shortCode = generateShortCode(7);
+    if (url.length > MAX_URL_LENGTH) {
+        return res.status(400).json({ message: 'URL is too long!' });
+    }
 
-        try{
-            // Attempt to insert into PostgreSQL (e.g., via pg, Prisma, or Drizzle)
-            const result = await pool.query(`INSERT INTO links (code,long_url,user_id) VALUES ($1, $2, $3) RETURNING code`, [shortCode,longUrl,req.user?.userId]);
+    if (!isValidUrl(url)) {
+        return res.status(400).json({ message: 'Only valid http and https URLs are allowed!' });
+    }
+
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+        const shortCode = generateShortCode(CODE_LENGTH);
+
+        try {
+            const result = await pool.query(
+                `INSERT INTO links (code, long_url, user_id) VALUES ($1, $2, $3) RETURNING code`,
+                [shortCode, url, userId]
+            );
             const { code } = result.rows[0];
             const shortUrl = `${process.env.BASE_URL}/${code}`;
-            return res.status(201).json({
-                message: "Sucessfully Created!",
+
+            return res.status(201).set('Location', shortUrl).json({
+                message: 'Successfully created!',
                 shortUrl,
-                
-            })
-        }catch(error:any){
-            if(error.code === '23505' && attempt < maxRetries - 1){
-                continue; // Collision detected, generate a new code and retry
+            });
+        } catch (error: any) {
+            // Retry only when the short code collided, not for any other unique violation.
+            if (error.code === '23505' && error.constraint === 'links_code_key') {
+                continue;
             }
             throw error;
         }
     }
 
-    throw new Error("Failed to generate a unique short code after multiple attempts");
-
-}
-
+    // Reached only when every attempt collided.
+    throw new Error('Failed to generate a unique short code after multiple attempts');
+};
